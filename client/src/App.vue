@@ -61,7 +61,7 @@
           :aria-expanded="!collapsed"
           :aria-label="t('nav.collapseSidebar')"
           :title="t('nav.collapseSidebar')"
-          @click="collapsed = !collapsed"
+          @click="toggleCollapsed"
         >
           <svg class="toggle-icon" viewBox="0 0 24 24" width="20" height="20" fill="none"
                stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
@@ -130,6 +130,9 @@ import LanguageSwitcher from './components/LanguageSwitcher.vue'
 
 const STORAGE_KEY = 'sidebar-collapsed'
 const MOBILE_QUERY = '(max-width: 767px)'
+// Tablet / small desktop: icon rail by default. Overlaps MOBILE_QUERY on purpose (no gap for
+// fractional widths); railCollapsed already ignores collapsed on mobile, so 768-1100 is the net range.
+const COMPACT_QUERY = '(max-width: 1100px)'
 
 // One entry per nav link; icons are 24px-grid stroke paths rendered inline.
 const navItems = [
@@ -142,11 +145,17 @@ const navItems = [
 ]
 
 // localStorage can throw (blocked storage, private windows); the UI must work without it.
-const readCollapsed = () => {
+// Returns true/false for an explicit user choice ('1'/'0') and null when there is none.
+// null must stay distinct from false: '0' means "user chose expanded" and overrides the
+// automatic icon rail on tablet widths, while null lets the viewport decide.
+const readStoredChoice = () => {
   try {
-    return localStorage.getItem(STORAGE_KEY) === '1'
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored === '1') return true
+    if (stored === '0') return false
+    return null
   } catch (err) {
-    return false
+    return null
   }
 }
 
@@ -233,24 +242,36 @@ export default {
     }
 
     // ---- Sidebar state ----
-    const collapsed = ref(readCollapsed())
-    watch(collapsed, (value) => {
-      try {
-        localStorage.setItem(STORAGE_KEY, value ? '1' : '0')
-      } catch (err) {
-        // Ignore: persistence is best-effort
-      }
-    })
+    // Explicit user choice: true (rail), false (expanded) or null (never chosen).
+    const userChoice = ref(readStoredChoice())
 
     // Below 768px the sidebar is an off-canvas drawer and the icon rail never applies,
     // so children (and CSS) receive the effective collapsed state, not the stored one.
-    // Read synchronously so the very first render is already correct (no desktop-to-mobile flash).
-    const matchesMobile = () =>
+    // Read synchronously so the very first render is already correct (no flash).
+    const matches = (query) =>
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
-      window.matchMedia(MOBILE_QUERY).matches
-    const isMobile = ref(matchesMobile())
+      window.matchMedia(query).matches
+    const isMobile = ref(matches(MOBILE_QUERY))
+    const isCompact = ref(matches(COMPACT_QUERY))
+
+    // Effective collapsed state: an explicit choice wins at every width; otherwise the
+    // sidebar defaults to the rail on tablet/small-desktop widths (<= 1100px).
+    const collapsed = computed(() => (userChoice.value !== null ? userChoice.value : isCompact.value))
     const railCollapsed = computed(() => collapsed.value && !isMobile.value)
+
+    // Only the toggle persists. Automatic viewport-driven changes are never written, otherwise
+    // merely resizing the window would turn the default into a "choice" and pin it on later
+    // visits at other widths.
+    const toggleCollapsed = () => {
+      const next = !collapsed.value
+      userChoice.value = next
+      try {
+        localStorage.setItem(STORAGE_KEY, next ? '1' : '0')
+      } catch (err) {
+        // Ignore: persistence is best-effort
+      }
+    }
     // Only an open drawer on a small screen behaves as a modal dialog
     const modalDrawer = computed(() => isMobile.value && drawerOpen.value)
     const brandInitial = computed(() => (t('nav.companyName') || '').charAt(0).toUpperCase())
@@ -313,17 +334,26 @@ export default {
       }
     }
 
+    let compactQuery = null
+    const onCompactChange = (event) => {
+      isCompact.value = event.matches
+    }
+
     onMounted(() => {
       loadTasks()
       window.addEventListener('keydown', onKeydown)
       mediaQuery = window.matchMedia(MOBILE_QUERY)
       isMobile.value = mediaQuery.matches // re-sync in case it changed since setup
       mediaQuery.addEventListener('change', onMediaChange)
+      compactQuery = window.matchMedia(COMPACT_QUERY)
+      isCompact.value = compactQuery.matches
+      compactQuery.addEventListener('change', onCompactChange)
     })
 
     onBeforeUnmount(() => {
       window.removeEventListener('keydown', onKeydown)
       mediaQuery?.removeEventListener('change', onMediaChange)
+      compactQuery?.removeEventListener('change', onCompactChange)
       document.body.style.overflow = ''
     })
 
@@ -331,6 +361,7 @@ export default {
       t,
       navItems,
       collapsed,
+      toggleCollapsed,
       railCollapsed,
       isMobile,
       brandInitial,
