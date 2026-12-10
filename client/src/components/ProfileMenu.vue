@@ -1,9 +1,19 @@
 <template>
-  <div class="profile-menu">
+  <div
+    ref="rootEl"
+    class="profile-menu"
+    :class="{ 'is-collapsed': collapsed }"
+    @keydown.esc="closeAndFocusTrigger"
+  >
     <button
+      ref="triggerEl"
       class="profile-button"
+      type="button"
+      :aria-label="t('nav.accountMenu')"
+      aria-haspopup="menu"
+      :aria-expanded="isDropdownOpen"
+      :title="collapsed ? currentUser.name : null"
       @click="toggleDropdown"
-      @blur="handleBlur"
     >
       <div class="avatar">
         {{ getInitials(currentUser.name) }}
@@ -21,7 +31,7 @@
       </svg>
     </button>
 
-    <div v-if="isDropdownOpen" class="dropdown-menu">
+    <div v-if="isDropdownOpen" class="dropdown-menu" role="menu">
       <div class="dropdown-header">
         <div class="avatar-large">
           {{ getInitials(currentUser.name) }}
@@ -36,7 +46,9 @@
 
       <button
         class="dropdown-item"
-        @mousedown.prevent="showProfileDetails"
+        type="button"
+        role="menuitem"
+        @click="showProfileDetails"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <path d="M9 9C10.6569 9 12 7.65685 12 6C12 4.34315 10.6569 3 9 3C7.34315 3 6 4.34315 6 6C6 7.65685 7.34315 9 9 9Z" stroke="currentColor" stroke-width="1.5"/>
@@ -47,7 +59,9 @@
 
       <button
         class="dropdown-item"
-        @mousedown.prevent="showTasks"
+        type="button"
+        role="menuitem"
+        @click="showTasks"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <path d="M15 3H3C2.44772 3 2 3.44772 2 4V14C2 14.5523 2.44772 15 3 15H15C15.5523 15 16 14.5523 16 14V4C16 3.44772 15.5523 3 15 3Z" stroke="currentColor" stroke-width="1.5"/>
@@ -61,7 +75,9 @@
 
       <button
         class="dropdown-item logout"
-        @mousedown.prevent="handleLogout"
+        type="button"
+        role="menuitem"
+        @click="handleLogout"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <path d="M7 15H4C3.44772 15 3 14.5523 3 14V4C3 3.44772 3.44772 3 4 3H7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -74,12 +90,17 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useAuth } from '../composables/useAuth'
 import { useI18n } from '../composables/useI18n'
 
 const { currentUser, logout, getInitials } = useAuth()
 const { t } = useI18n()
+
+// collapsed: sidebar is the icon rail, so show only the avatar and open the menu to the right
+defineProps({
+  collapsed: { type: Boolean, default: false }
+})
 
 const isDropdownOpen = ref(false)
 const emit = defineEmits(['show-profile-details', 'show-tasks'])
@@ -92,12 +113,28 @@ const toggleDropdown = () => {
   isDropdownOpen.value = !isDropdownOpen.value
 }
 
-const handleBlur = () => {
-  // Delay to allow mousedown events on dropdown items to fire first
-  setTimeout(() => {
-    isDropdownOpen.value = false
-  }, 200)
+const rootEl = ref(null)
+const triggerEl = ref(null)
+
+// Escape closes the menu and hands focus back to the trigger so keyboard users keep their place.
+const closeAndFocusTrigger = (event) => {
+  if (!isDropdownOpen.value) return
+  // Keep the same Escape from also closing the mobile drawer that contains this menu
+  event?.stopPropagation()
+  isDropdownOpen.value = false
+  triggerEl.value?.focus()
 }
+
+// Click-outside instead of blur: blur fires when focus tabs into the menu itself,
+// which would close it before keyboard users can reach an item.
+const onDocumentPointerDown = (event) => {
+  if (isDropdownOpen.value && rootEl.value && !rootEl.value.contains(event.target)) {
+    isDropdownOpen.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
 
 const showProfileDetails = () => {
   isDropdownOpen.value = false
@@ -124,18 +161,40 @@ const handleLogout = () => {
   display: flex;
   align-items: center;
   gap: 0.625rem;
-  padding: 0.5rem 0.875rem;
-  background: white;
-  border: 1px solid #e2e8f0;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  /* Sits on the dark sidebar footer */
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background 0.2s ease, border-color 0.2s ease;
   font-family: inherit;
 }
 
 .profile-button:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.profile-button:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+.avatar {
+  flex-shrink: 0;
+}
+
+.profile-menu.is-collapsed .profile-button {
+  justify-content: center;
+  padding: 0.25rem;
+  border-color: transparent;
+}
+
+.profile-menu.is-collapsed .profile-name,
+.profile-menu.is-collapsed .chevron {
+  display: none;
 }
 
 .avatar {
@@ -153,13 +212,20 @@ const handleLogout = () => {
 }
 
 .profile-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #0f172a;
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chevron {
-  color: #64748b;
+  color: #94a3b8;
+  flex-shrink: 0;
   transition: transform 0.2s ease;
 }
 
@@ -167,17 +233,25 @@ const handleLogout = () => {
   transform: rotate(180deg);
 }
 
+/* Anchoring: the menu lives in the sidebar footer, so it opens upward when the
+   sidebar is expanded (no room below) and to the right of the rail when collapsed.
+   The footer has no overflow:hidden, so neither placement is clipped. */
 .dropdown-menu {
   position: absolute;
-  top: calc(100% + 0.5rem);
-  right: 0;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
   min-width: 280px;
   background: white;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-  z-index: 1000;
+  z-index: var(--z-menu);
   overflow: hidden;
+}
+
+.profile-menu.is-collapsed .dropdown-menu {
+  bottom: 0;
+  left: calc(100% + 0.75rem);
 }
 
 .dropdown-header {
